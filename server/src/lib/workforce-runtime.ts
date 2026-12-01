@@ -144,8 +144,15 @@ export class WorkforceRuntime {
     const inst = this.installation(input.sid);
     if (inst.tenantId !== input.tenantId) throw new WorkforceError('tenant', 'SID tenant mismatch');
     if (inst.status !== 'ACTIVE') throw new WorkforceError('sid_inactive', `SID is ${inst.status}`);
-    const prior = this.db.prepare('SELECT task_id FROM workforce_tasks WHERE idempotency_key=?').get(input.idempotencyKey) as { task_id: string } | undefined;
-    if (prior) return this.task(prior.task_id);
+    const prior = this.db.prepare('SELECT task_id, tenant_id, sid, intent, risk_class FROM workforce_tasks WHERE idempotency_key=?').get(input.idempotencyKey) as { task_id: string; tenant_id: string; sid: string; intent: string; risk_class: string } | undefined;
+    if (prior) {
+      // The pre-existing unique key is global. Fail closed on a collision rather
+      // than returning another tenant's task or replaying a different intent.
+      if (prior.tenant_id !== input.tenantId || prior.sid !== input.sid || prior.intent !== input.intent || prior.risk_class !== input.riskClass) {
+        throw new WorkforceError('idempotency_conflict', 'idempotency key belongs to another request');
+      }
+      return this.task(prior.task_id);
+    }
     const taskId = id('task');
     const status: TaskStatus = input.riskClass === 'EXTERNAL_EFFECT' ? 'DENIED' : 'AUTHORIZED';
     this.db.prepare(`INSERT INTO workforce_tasks(task_id,tenant_id,sid,status,intent,risk_class,idempotency_key,created_at,updated_at)

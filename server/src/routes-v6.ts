@@ -59,6 +59,28 @@ export const v6Api = new Hono<AuthVars>();
 
 const root = () => path.resolve(process.cwd(), '..');
 
+// The v6 router is mounted separately from routes.ts, so its /api/* session gate
+// does not cover these endpoints. Keep only static public catalogs and health open.
+const publicReads = new Set(['/health', '/language-packs', '/tiers', '/roles/roster']);
+v6Api.use('/*', (c, next) => {
+  const pathname = c.req.path.replace(/^\/api\/v6(?=\/)/, '');
+  if (c.req.method === 'GET' && publicReads.has(pathname)) return next();
+  return requireUser(c, next);
+});
+
+const ownV6Bot = (userId: string, id: string) =>
+  db.prepare('SELECT id FROM bots WHERE id=? AND user_id=?').get(id, userId) as { id: string } | undefined;
+
+// Identity/ownership check, not a permission grant. The Rust policy kernel still
+// owns decisions about executing a tool or issuing a lease.
+v6Api.use('/bots/:id/*', async (c, next) => {
+  if (!ownV6Bot(c.get('user').id, c.req.param('id'))) return c.json({ error: 'not found' }, 404);
+  await next();
+});
+
+const tenantMismatch = (supplied: string | undefined, sessionTenant: string) =>
+  supplied !== undefined && supplied !== sessionTenant;
+
 v6Api.get('/health', (c) => c.json({
   ok: true,
   surface: 'v6',
@@ -307,10 +329,12 @@ v6Api.get('/operate-surface', (c) => {
 const workforce = () => openWorkforce(db);
 
 v6Api.post('/workforce/activate', async (c) => {
-  const body = await c.req.json<{ tenantId?: string; roleSlug?: string; roleDigest?: string }>().catch(() => ({ tenantId: 'local', roleSlug: 'specialist', roleDigest: 'b'.repeat(64) }));
+  const body = await c.req.json<{ tenantId?: string; roleSlug?: string; roleDigest?: string }>().catch(() => ({} as { tenantId?: string; roleSlug?: string; roleDigest?: string }));
+  const sessionTenant = c.get('user').id;
+  if (tenantMismatch(body.tenantId, sessionTenant)) return c.json({ error: 'tenant mismatch' }, 403);
   try {
     const installation = workforce().activateRole({
-      tenantId: body.tenantId || 'local',
+      tenantId: sessionTenant,
       roleSlug: body.roleSlug || 'specialist',
       roleDigest: body.roleDigest || 'b'.repeat(64),
     });
@@ -322,11 +346,13 @@ v6Api.post('/workforce/activate', async (c) => {
 });
 
 v6Api.post('/workforce/task', async (c) => {
-  const body = await c.req.json<{ tenantId?: string; sid?: string; intent?: string; riskClass?: string; idempotencyKey?: string }>().catch(() => ({ tenantId: 'local', sid: '', intent: '', riskClass: 'READ_DRAFT', idempotencyKey: '' }));
+  const body = await c.req.json<{ tenantId?: string; sid?: string; intent?: string; riskClass?: string; idempotencyKey?: string }>().catch(() => ({} as { tenantId?: string; sid?: string; intent?: string; riskClass?: string; idempotencyKey?: string }));
+  const sessionTenant = c.get('user').id;
+  if (tenantMismatch(body.tenantId, sessionTenant)) return c.json({ error: 'tenant mismatch' }, 403);
   if (!body.sid || !body.intent || !body.idempotencyKey) return c.json({ error: 'sid, intent, idempotencyKey required' }, 400);
   try {
     const task = workforce().assignTask({
-      tenantId: body.tenantId || 'local',
+      tenantId: sessionTenant,
       sid: body.sid,
       intent: body.intent,
       riskClass: body.riskClass || 'READ_DRAFT',
@@ -343,6 +369,7 @@ v6Api.post('/workforce/teardown', async (c) => {
   const body = await c.req.json<{ taskId?: string; outcome?: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' }>().catch(() => ({ taskId: '', outcome: 'SUCCEEDED' as const }));
   if (!body.taskId) return c.json({ error: 'taskId required' }, 400);
   try {
+    if (workforce().task(body.taskId).tenantId !== c.get('user').id) return c.json({ error: 'not found' }, 404);
     return c.json(workforce().teardown(body.taskId, body.outcome || 'SUCCEEDED'));
   } catch (error) {
     const err = error instanceof WorkforceError ? error : new WorkforceError('failed', String((error as Error).message));
@@ -398,9 +425,11 @@ v6Api.get('/sid/templates', (c) => c.json({
 
 v6Api.post('/sid/install', async (c) => {
   const body = await c.req.json<{ tenantId?: string; template?: string }>().catch(() => ({ tenantId: undefined as string | undefined, template: undefined as string | undefined }));
+  const sessionTenant = c.get('user').id;
+  if (tenantMismatch(body.tenantId, sessionTenant)) return c.json({ error: 'tenant mismatch' }, 403);
   if (!body.template) return c.json({ error: 'template required' }, 400);
   try {
-    const agent = sidTemplates().install({ tenantId: body.tenantId || 'local', template: body.template });
+    const agent = sidTemplates().install({ tenantId: sessionTenant, template: body.template });
     const supervised = superviseSpawn(agent.sid, null);
     return c.json({ agent, supervised });
   } catch (error) {
@@ -411,9 +440,11 @@ v6Api.post('/sid/install', async (c) => {
 
 v6Api.post('/sid/spawn', async (c) => {
   const body = await c.req.json<{ tenantId?: string; parentSid?: string; template?: string }>().catch(() => ({ tenantId: undefined as string | undefined, parentSid: undefined as string | undefined, template: undefined as string | undefined }));
+  const sessionTenant = c.get('user').id;
+  if (tenantMismatch(body.tenantId, sessionTenant)) return c.json({ error: 'tenant mismatch' }, 403);
   if (!body.parentSid || !body.template) return c.json({ error: 'parentSid and template required' }, 400);
   try {
-    const agent = sidTemplates().spawnSubAgent({ tenantId: body.tenantId || 'local', parentSid: body.parentSid, template: body.template });
+    const agent = sidTemplates().spawnSubAgent({ tenantId: sessionTenant, parentSid: body.parentSid, template: body.template });
     const supervised = superviseSpawn(agent.sid, agent.parentSid);
     return c.json({ agent, supervised });
   } catch (error) {
@@ -469,6 +500,9 @@ v6Api.post('/bots/:id/fallback', async (c) => {
 v6Api.post('/bots/:id/fallback/switch-back', async (c) => {
   const body = await c.req.json<{ loginKey?: string }>().catch(() => ({} as { loginKey?: string }));
   if (!body.loginKey) return c.json({ error: 'loginKey required' }, 400);
+  if (!getFallbackChain(db, c.req.param('id')).some((step) => step.loginKey === body.loginKey)) {
+    return c.json({ error: 'not found' }, 404);
+  }
   switchBack(db, body.loginKey);
   return c.json({ chain: getFallbackChain(db, c.req.param('id')) });
 });
