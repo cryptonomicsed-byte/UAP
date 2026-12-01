@@ -70,7 +70,10 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Dictate', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Start voice chat with Doug', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('combobox', { name: 'Voice', exact: true }).count(), 0);
-  await page.getByText('This gateway is managed in Hermes.', { exact: true }).waitFor();
+  // Engine controls live under Activity, not the default Desk tab.
+  const details = page.getByRole('complementary', { name: 'Conversation details' });
+  await details.getByRole('button', { name: 'Activity', exact: true }).click();
+  await details.getByText('This gateway is managed in Hermes.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'Provider', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Restart agent', exact: true }).count(), 0);
   report.checks.push('Engine configuration is read-only and the primary gateway has no restart control.');
