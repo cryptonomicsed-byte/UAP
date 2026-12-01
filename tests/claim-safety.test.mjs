@@ -174,3 +174,57 @@ test('claim.py never hard-resets the tree', () => {
   const src = readFileSync(path.join(root, 'scripts', 'claim.py'), 'utf8');
   assert.doesNotMatch(src, /reset[^\n]*--hard/, 'a hard reset in the shared clone is destructive');
 });
+
+test('wrong branch cannot claim from or push to main', () => {
+  const { origin, work } = fixture();
+  git(work, 'checkout', '-q', '-b', 'feature');
+  const r = runClaim(work);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /^NOTHING not-main/m);
+  assert.equal(JSON.parse(git(origin, 'show', 'main:build-ledger.json')).items[0].status, 'pending');
+  assert.equal(git(work, 'status', '--porcelain'), '');
+});
+
+test('success preserves an unrelated staged file byte-for-byte and staged', () => {
+  const { origin, work } = fixture();
+  writeFileSync(path.join(work, 'WORKER-WIP.txt'), 'STAGED-WIP-MARKER\n');
+  git(work, 'add', '--', 'WORKER-WIP.txt');
+  const r = runClaim(work);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readFileSync(path.join(work, 'WORKER-WIP.txt'), 'utf8'), 'STAGED-WIP-MARKER\n');
+  assert.match(git(work, 'status', '--porcelain'), /^M  WORKER-WIP\.txt$/m);
+  assert.equal(JSON.parse(git(origin, 'show', 'main:build-ledger.json')).items[0].status, 'claimed');
+  assert.equal(git(origin, 'show', 'main:WORKER-WIP.txt'), 'committed baseline');
+});
+
+test('failed push preserves an unrelated staged file and original ledger', () => {
+  const { origin, work } = fixture();
+  writeFileSync(path.join(work, 'WORKER-WIP.txt'), 'STAGED-WIP-MARKER\n');
+  git(work, 'add', '--', 'WORKER-WIP.txt');
+  hook(work, 'pre-push', 'exit 1');
+  const r = runClaim(work);
+  assert.equal(r.status, 3, r.out);
+  assert.match(git(work, 'status', '--porcelain'), /^M  WORKER-WIP\.txt$/m);
+  assert.equal(JSON.parse(git(origin, 'show', 'main:build-ledger.json')).items[0].status, 'pending');
+});
+
+test('a dirty ledger is not overwritten by a claim', () => {
+  const { origin, work } = fixture();
+  const file = path.join(work, 'build-ledger.json');
+  writeFileSync(file, readFileSync(file, 'utf8') + 'local reviewer notes\n');
+  const r = runClaim(work);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /^NOTHING ledger-dirty/m);
+  assert.match(readFileSync(file, 'utf8'), /local reviewer notes/);
+  assert.equal(JSON.parse(git(origin, 'show', 'main:build-ledger.json')).items[0].status, 'pending');
+});
+
+test('worker identifiers cannot inject a shell command or corrupt the board', () => {
+  const { dir, origin, work } = fixture();
+  const marker = path.join(dir, 'pwned');
+  const r = runClaim(work, `bad';touch ${marker};#`);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /^NOTHING invalid-worker-id/m);
+  assert.equal(existsSync(marker), false);
+  assert.equal(JSON.parse(git(origin, 'show', 'main:build-ledger.json')).items[0].status, 'pending');
+});
