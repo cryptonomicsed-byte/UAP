@@ -49,7 +49,9 @@ try {
   page.on('request', request => { if (/\/api\/(?:voice\/options|apps(?:\?|$))/.test(request.url())) providerRequests.push(request.url()); });
   page.on('response', response => { if (response.status() === 404 && /\.(?:svg|png|js|css)(?:\?|$)/.test(response.url())) missingAssets.push(response.url()); });
   await page.goto(base);
-  await page.getByRole('heading', { name: 'Universal Agent Platform' }).waitFor();
+  // The brand is product copy; the actual accessible heading names the console.
+  await page.getByText('Universal Agent Platform', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Sign in to the console' }).waitFor();
   await page.getByText('Ask your operator for a sign-in link to this workspace.').waitFor();
   assert.equal(await page.getByRole('link', { name: 'Sign in with Google' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Continue with email' }).count(), 0);
@@ -68,7 +70,10 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Dictate', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Start voice chat with Doug', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('combobox', { name: 'Voice', exact: true }).count(), 0);
-  await page.getByText('Change provider and model in Hermes, then refresh.', { exact: true }).waitFor();
+  // Engine controls live under Activity, not the default Desk tab.
+  const details = page.getByRole('complementary', { name: 'Conversation details' });
+  await details.getByRole('button', { name: 'Activity', exact: true }).click();
+  await details.getByText('This gateway is managed in Hermes.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'Provider', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Restart agent', exact: true }).count(), 0);
   report.checks.push('Engine configuration is read-only and the primary gateway has no restart control.');
