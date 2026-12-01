@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -16,10 +16,25 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # npm test synthesizes WAV/PCM with espeak-ng + ffmpeg and exercises Elixir-backed SIDs.
+      - name: Install native test dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '27'
+          elixir-version: '1.17'
+      - name: Verify native test toolchain
+        run: |
+          espeak-ng --version
+          ffmpeg -version
+          elixir --version
+          cargo --version
       - run: npm ci
       - run: npm run check
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
+      - name: Install Chromium for browser gate
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke gate (built UI, API, SQLite)
+        run: npm run test:browser
       - uses: actions/upload-artifact@v4
         if: always()
         with:
