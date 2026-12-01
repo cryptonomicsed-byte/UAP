@@ -1,78 +1,110 @@
 #!/usr/bin/env python3
-"""Atomic next-task claim for the multi-agent UAP build.
+"""Atomically claim a rework/pending UAP item on canonical main.
+
 Usage: python3 scripts/claim.py <worker-id>
-Actions: claims the first pending item (or first 'rework' item if none pending),
-         writes build-ledger.json under flock, commits + pushes the claim.
-Prints: CLAIM <id> <desc> | NOTHING <reason>
-Exit:   0 = claimed, or nothing to claim (incl. stale tree); 3 = claim lost
-        (push failed; the ledger was rolled back locally)
+Prints CLAIM <id> <desc> only when origin/main contains the claim.
+Prints NOTHING <reason> otherwise; exit 3 on a failed/unconfirmed push.
+The working tree and index of unrelated files are never reset.
 """
-import json, subprocess, sys, fcntl, time, os
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
 U = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOCK = "/tmp/uap-build-claim.lock"
+LEDGER = "build-ledger.json"
 worker = sys.argv[1] if len(sys.argv) > 1 else "worker-unknown"
+if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", worker):
+    print("NOTHING invalid-worker-id")
+    sys.exit(2)
 
-def sh(c):
-    return subprocess.run(c, shell=True, capture_output=True, text=True)
 
-with open(LOCK, "w") as lf:
+def git(*args):
+    return subprocess.run(["git", *args], cwd=U, capture_output=True, text=True)
+
+
+def value(*args):
+    result = git(*args)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+common = value("rev-parse", "--git-common-dir")
+if not common:
+    print("NOTHING git-unavailable")
+    sys.exit(3)
+# A lock inside the common git dir is writable on Linux AND Android, and covers
+# every worktree of this clone. Separate clones use push's non-fast-forward check.
+common = common if os.path.isabs(common) else os.path.join(U, common)
+LOCK = os.path.join(common, "uap-build-claim.lock")
+
+with open(LOCK, "a", encoding="utf8") as lf:
     fcntl.flock(lf, fcntl.LOCK_EX)
-    pull = sh(f"cd {U} && git pull --ff-only -q origin main")
-    if pull.returncode != 0:
-        # Never claim from a stale ledger: a dirty tree or a diverged branch means
-        # this worker cannot see other workers' claims yet.
+    if value("symbolic-ref", "--quiet", "--short", "HEAD") != "main":
+        print("NOTHING not-main (claim from the main checkout)")
+        sys.exit(0)
+    if git("status", "--porcelain", "--", LEDGER).stdout:
+        print("NOTHING ledger-dirty (preserve another worker's edit)")
+        sys.exit(0)
+    pull = git("pull", "--ff-only", "-q", "origin", "main")
+    if pull.returncode or value("rev-parse", "HEAD") != value("rev-parse", "origin/main"):
         print("NOTHING pull-failed (tree dirty or diverged) — fix the tree first")
         sys.exit(0)
-    d = json.load(open(f"{U}/build-ledger.json"))
-    # belt-and-braces: re-read the ledger from origin after the pull so an
-    # in-flight claim by another worker can never be handed out twice.
-    cur = sh(f"cd {U} && git show origin/main:build-ledger.json").stdout
-    if cur:
-        d = json.loads(cur)
-    items = d["items"]
-    pick = None
-    for it in items:                      # rework first: broken items block the build
-        if it["status"] == "rework":
-            pick = it; break
+    current = git("show", f"origin/main:{LEDGER}")
+    if current.returncode != 0:
+        print("NOTHING ledger-unavailable")
+        sys.exit(3)
+    data = json.loads(current.stdout)
+    pick = next((it for it in data["items"] if it["status"] == "rework"), None)
     if pick is None:
-        for it in items:                  # then next pending in strict order
-            if it["status"] == "pending":
-                pick = it; break
+        pick = next((it for it in data["items"] if it["status"] == "pending"), None)
     if pick is None:
         print("NOTHING all-claimed-or-blocked")
         sys.exit(0)
-    pick["status"] = "claimed"; pick["claimed_by"] = worker
+    base = value("rev-parse", "HEAD")
+    pick["status"] = "claimed"
+    pick["claimed_by"] = worker
     pick["claimed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    json.dump(d, open(f"{U}/build-ledger.json", "w"), indent=1)
-    base = sh(f"cd {U} && git rev-parse HEAD").stdout.strip()
-    # S-64: never publish another worker's staged files. Clear the index, stage
-    # only the ledger, and pathspec-limit the commit to that single path.
-    psh = sh(
-        f"cd {U} && "
-        f"git reset -q HEAD && "
-        f"git add -- build-ledger.json && "
-        f"git -c user.name=build-agent -c user.email=build@uap.local "
-        f"commit -q -m 'claim {pick['id']} by {worker}' -- build-ledger.json && "
-        f"git push -q origin HEAD"
-    )
-    if psh.returncode != 0:
-        # The push may have landed even though the command reported failure
-        # (hook noise, transport hiccup). Trust the remote, not the exit code.
-        head = sh(f"cd {U} && git rev-parse HEAD").stdout.strip()
-        remote = sh(f"cd {U} && git ls-remote origin refs/heads/main").stdout.split()
-        if head and head != base and remote and remote[0] == head:
-            print(f"CLAIM {pick['id']} {pick['desc']}")
-            sys.exit(0)
-        # Roll back OUR claim only. This script runs in the shared clone, where
-        # every worker keeps tracked edits: a hard reset would erase work that is
-        # not ours, so undo the commit softly and restore that one file.
-        if head and head != base:
-            sh(f"cd {U} && git reset -q --soft {base}")
-        # Drop staged leftovers from the failed claim attempt without touching WD.
-        sh(f"cd {U} && git reset -q HEAD")
-        sh(f"cd {U} && git checkout -q HEAD -- build-ledger.json")
-        detail = " ".join(psh.stderr.split())[:120]
-        print(f"NOTHING push-failed ({detail})")
+    with open(os.path.join(U, LEDGER), "w", encoding="utf8") as out:
+        json.dump(data, out, indent=1)
+        out.write("\n")
+    # --only constructs a temporary index for the ledger and preserves every
+    # other staged file in the shared clone (unlike git reset -q HEAD).
+    commit = git("-c", "user.name=build-agent", "-c", "user.email=build@uap.local",
+                 "commit", "-q", "-m", f"claim {pick['id']} by {worker}",
+                 "--only", "--", LEDGER)
+    if commit.returncode:
+        git("restore", "--source=HEAD", "--staged", "--worktree", "--", LEDGER)
+        print("NOTHING push-failed (claim commit rejected)")
         sys.exit(3)
-    print(f"CLAIM {pick['id']} {pick['desc']}")
-
+    head = value("rev-parse", "HEAD")
+    push = git("push", "-q", "origin", "HEAD:refs/heads/main")
+    remote_result = git("ls-remote", "origin", "refs/heads/main")
+    remote = remote_result.stdout.split()[0] if remote_result.returncode == 0 and remote_result.stdout.split() else ""
+    # A fast-following worker may already have advanced main. Accept the claim
+    # only if the advertised ref contains our commit and still records our item.
+    landed = False
+    if remote:
+        git("fetch", "-q", "origin", "main")
+        included = git("merge-base", "--is-ancestor", head, "origin/main").returncode == 0
+        remote_ledger = git("show", f"origin/main:{LEDGER}")
+        if included and remote_ledger.returncode == 0:
+            try:
+                row = next((it for it in json.loads(remote_ledger.stdout)["items"] if it["id"] == pick["id"]), None)
+                landed = bool(row and row.get("claimed_by") == worker
+                              and row.get("claimed_at") == pick["claimed_at"]
+                              and row.get("status") in ("claimed", "done", "verified"))
+            except (ValueError, KeyError):
+                pass
+    if landed:
+        print(f"CLAIM {pick['id']} {pick['desc']}")
+        sys.exit(0)
+    # A failed push is not a claim. Roll back only our commit and ledger path;
+    # preserve unrelated tracked edits AND their staged state.
+    git("reset", "-q", "--soft", base)
+    git("restore", "--source=HEAD", "--staged", "--worktree", "--", LEDGER)
+    detail = " ".join(push.stderr.split())[:120]
+    print(f"NOTHING push-failed ({detail or 'origin/main did not confirm claim'})")
+    sys.exit(3)
