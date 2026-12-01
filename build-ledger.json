@@ -274,12 +274,13 @@
   {
    "id": "H-28",
    "desc": "H-28 per-language conformance suites",
-   "status": "done",
+   "status": "rework",
    "claimed_by": "worker-b",
    "claimed_at": "2026-11-23T18:45:52Z",
    "done_sha": "d8bf01e66ceb878eaaa4356c49329299f560c475",
    "evidence": "batch closeout",
-   "verified": null
+   "verified": null,
+   "review_note": "2026-12-01 source review: language-conformance.ts only runs dryRun coding gate packs; seven contract manifest consumers are still planned. Require executed canonical fixture/schema negative suites and independent recheck. Historical done_sha/evidence retained."
   },
   {
    "id": "H-29",
@@ -638,7 +639,16 @@
    "evidence": "batch closeout",
    "done_sha": "d8bf01e66ceb878eaaa4356c49329299f560c475",
    "verified": null
-  }
+  },
+  {"id":"S-65","desc":"P0 /api/v6 effectful route authentication and tenant/bot ownership; anonymous and cross-tenant negatives","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-66","desc":"Restore Linux main checks prerequisites and browser CI without silent skips","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-67","desc":"Managed Omokoda birth and text-only cognition; real disposable kernel native-action/tool-use refusal","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-68","desc":"Persist and consume one-use action permits at every effect boundary; connect Elixir worker to durable queue and receipts","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-69","desc":"Signed kernel SID/UAP SID/Nostr/Vantage identity linkage; required birth idempotency and cross-service reconciliation","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-70","desc":"Deduplicate New and Next requirements into existing v6 acceptance IDs with reviewable unique-gap crosswalk","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-71","desc":"Review and integrate living workspace PR #2 without tenant, rights, accessibility or policy regression","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-72","desc":"Independent live birth-to-work-to-receipt E2E, Linux CI and all release gates","status":"pending","claimed_by":null,"verified":null},
+  {"id":"S-73","desc":"Make claim coordination branch-safe and lock portable; reject worker-id injection; negative tests","status":"pending","claimed_by":null,"verified":null}
  ],
  "meta": {
   "checker_last_run": "2026-11-23T18:33Z"

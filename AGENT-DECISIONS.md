@@ -4,6 +4,12 @@ Log of decisions made by agents working this repo. Read top-down; newest first.
 
 ## Progress log (newest first; evidence only — no checklist box is ticked by the implementer)
 
+### 2026-12-01 — review: H-28 rework and unclaimed remediation board (Hermes)
+
+Source review at main `759d4a105448a5b73251444abdb66e0b051d2746` found `H-28` recorded as done with only `batch closeout`. `server/src/lib/language-conformance.ts` runs seven *coding gate dry runs*, not cross-language verification of `contracts/v1` fixtures. The manifest still declares seven planned consumers. Preserve the old done sha and evidence, mark H-28 `rework`, and require executed valid/tampered fixture/schema tests plus independent verification before restoration. See `docs/architecture/CONTRACTS.md`; this entry does not declare H-28 complete or authorize checklist changes.
+
+New pending items S-65..S-73 record separate observed gaps: effectful v6 route authentication/tenancy; red main CI prerequisites; managed kernel refusal gate; one-use permit and Elixir/queue wiring; identity/reconciliation; New/Next proposal deduplication; PR #2 integration; live E2E; and cross-platform claim coordination. These are reviewable work reservations, not completed items. Direct source probes: `server/src/index.ts:42-44`, `server/src/routes-v6.ts:309-351,399-423,484-488,603-627`, `server/src/lib/sid-templates.ts:176-186`, `server/src/lib/omokoda-birth.ts:127-170`, `scripts/claim.py:12,55-56`. GitHub CI run 46588742280 at HEAD has checks 519 pass/6 fail/2 skipped (missing espeak-ng and Elixir). PRs #1/#2 remain draft/unmerged. No external kernel or Vantage deployment was contacted in this review; their runtime behavior remains unverified. No checkbox self-ticked.
+
 ### 2026-11-23 — H-27 (track H): shared contract registry + canonical fixtures (worker-c)
 
 Board: claimed `H-27`; implements V6-08-01's contract/fixture half. H-28 (per-language
