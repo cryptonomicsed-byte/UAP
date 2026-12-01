@@ -49,7 +49,9 @@ try {
   page.on('request', request => { if (/\/api\/(?:voice\/options|apps(?:\?|$))/.test(request.url())) providerRequests.push(request.url()); });
   page.on('response', response => { if (response.status() === 404 && /\.(?:svg|png|js|css)(?:\?|$)/.test(response.url())) missingAssets.push(response.url()); });
   await page.goto(base);
-  await page.getByRole('heading', { name: 'Universal Agent Platform' }).waitFor();
+  // The brand is product copy; the actual accessible heading names the console.
+  await page.getByText('Universal Agent Platform', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Sign in to the console' }).waitFor();
   await page.getByText('Ask your operator for a sign-in link to this workspace.').waitFor();
   assert.equal(await page.getByRole('link', { name: 'Sign in with Google' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Continue with email' }).count(), 0);
